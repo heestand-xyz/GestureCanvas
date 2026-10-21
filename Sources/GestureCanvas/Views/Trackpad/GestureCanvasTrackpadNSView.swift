@@ -349,7 +349,8 @@ public class GestureCanvasTrackpadNSView: NSView, GestureCanvasBackgroundPressOb
     }
     
     private func didStartScroll(withScrollWheel: Bool) {
-        guard let location: CGPoint = getMouseLocation() else { return }
+        guard let mouseLocation = getMouseLocation() else { return }
+        let location = mouseLocation + canvas.zoomCoordinateOffset
         inputSequence &+= 1
         if canvas.isZooming { canvas.cancelZoom() }
         startCoordinate = canvas.gestureStartCoordinate
@@ -366,7 +367,8 @@ public class GestureCanvasTrackpadNSView: NSView, GestureCanvasBackgroundPressOb
     
     private func didScroll(by velocity: CGVector) {
         guard let startCoordinate: GestureCanvasCoordinate else { return }
-        guard let location: CGPoint = getMouseLocation() else { return }
+        guard let mouseLocation = getMouseLocation() else { return }
+        let location = mouseLocation + canvas.zoomCoordinateOffset
         
         if isNaN(velocity.dx) || isNaN(velocity.dy) {
             print("Gesture Canvas - Scroll Delta is NaN")
@@ -383,11 +385,7 @@ public class GestureCanvasTrackpadNSView: NSView, GestureCanvasBackgroundPressOb
             if let maximumScale = canvas.maximumScale {
                 scale = min(scale, maximumScale)
             }
-            let offsetMagnification: CGFloat = scale / startCoordinate.scale
-            let coordinate = GestureCanvasCoordinate(
-                offset: (startCoordinate.offset - location) * offsetMagnification + location,
-                scale: scale
-            )
+            let coordinate = startCoordinate.zoomed(to: scale, at: location)
             canvas.gestureUpdate(to: coordinate, at: location)
             canvas.updateZoom(at: location)
             self.targetCoordinateScale = scale
@@ -408,7 +406,8 @@ public class GestureCanvasTrackpadNSView: NSView, GestureCanvasBackgroundPressOb
     
     private func didEndScroll(cancelled: Bool = false, settle: Bool = true) {
         guard let endedScrollMethod = scrollMethod else { return }
-        guard let location: CGPoint = getMouseLocation() else { return }
+        guard let mouseLocation = getMouseLocation() else { return }
+        let location = mouseLocation + canvas.zoomCoordinateOffset
         scrollTimer?.invalidate()
         scrollTimer = nil
         scrollMethod = nil
@@ -443,9 +442,8 @@ public class GestureCanvasTrackpadNSView: NSView, GestureCanvasBackgroundPressOb
     public override func magnify(with event: NSEvent) {
         guard window?.isKeyWindow == true else { return }
         guard canvas.trackpadEnabled else { return }
-        guard var location: CGPoint = getMouseLocation() else { return }
-        location += canvas.zoomCoordinateOffset
-        guard bounds.contains(location) else { return }
+        guard let mouseLocation = getMouseLocation(), bounds.contains(mouseLocation) else { return }
+        let location = mouseLocation + canvas.zoomCoordinateOffset
         switch event.phase {
         case .began:
             if canvas.isScrolling {
@@ -470,11 +468,7 @@ public class GestureCanvasTrackpadNSView: NSView, GestureCanvasBackgroundPressOb
             if let maximumScale = canvas.maximumScale {
                 scale = min(scale, maximumScale)
             }
-            let finalMagnification: CGFloat = scale / startCoordinate.scale
-            let coordinate = GestureCanvasCoordinate(
-                offset: (startCoordinate.offset - location) * finalMagnification + location,
-                scale: scale
-            )
+            let coordinate = startCoordinate.zoomed(to: scale, at: location)
             canvas.gestureUpdate(to: coordinate, at: location)
             canvas.updateZoom(at: location)
             self.magnification = magnification

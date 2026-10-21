@@ -25,6 +25,18 @@ extension GestureCanvasCoordinate {
 }
 
 extension GestureCanvasCoordinate {
+
+    /// Keeps the content point under a view-space anchor fixed while scaling.
+    func zoomed(to scale: CGFloat, at location: CGPoint) -> GestureCanvasCoordinate {
+        let magnification = scale / self.scale
+        return GestureCanvasCoordinate(
+            offset: (offset - location) * magnification + location,
+            scale: scale
+        )
+    }
+}
+
+extension GestureCanvasCoordinate {
     
     /// Converts from screen space to content space
     public func position(at location: CGPoint) -> CGPoint {
