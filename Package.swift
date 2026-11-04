@@ -15,7 +15,7 @@ let package = Package(
             targets: ["GestureCanvas"]),
     ],
     dependencies: [
-        .package(url: "https://github.com/heestand-xyz/CoreGraphicsExtensions", from: "2.0.1"),
+        .package(url: "https://github.com/heestand-xyz/CoreGraphicsExtensions", from: "2.2.0"),
         .package(url: "https://github.com/heestand-xyz/DisplayLink", from: "2.1.1"),
     ],
     targets: [
