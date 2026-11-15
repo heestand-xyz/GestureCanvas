@@ -52,6 +52,12 @@ extension GestureCanvas {
         // A delegate can end another drag or change the camera during an update.
         for id in Array(interactionDragLocations.keys) {
             guard let location = interactionDragLocations[id] else { continue }
+#if os(macOS)
+            if directTouchDragIDs.contains(id) {
+                withDirectTouchInteraction { updateInteractionDrag(id: id, at: location) }
+                continue
+            }
+#endif
             updateInteractionDrag(id: id, at: location)
         }
     }
@@ -98,6 +104,12 @@ extension GestureCanvas {
         guard !isCancellingInteraction else { return }
         isCancellingInteraction = true
         defer { isCancellingInteraction = false }
+#if os(macOS)
+        if !preservingBackgroundPresses {
+            macInteractionController?.cancelAll()
+            directTouchDragIDs.removeAll()
+        }
+#endif
         contentPressLocations.removeAll()
         if !preservingBackgroundPresses {
             backgroundPressObserver?.cancelBackgroundPressTracking()

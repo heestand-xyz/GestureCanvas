@@ -28,6 +28,7 @@ struct GestureCanvasTrackpadView<Content: View>: NSViewRepresentable {
         context.coordinator.refresh(content(), transaction: context.transaction)
         canvas.updateBounds(contentBounds, viewportSize: trackpadView.viewportSize)
         trackpadView.updateBackgroundPressTracking(tracksBackgroundPresses)
+        trackpadView.updateGestureSupport(on: trackpadView.window?.screen ?? NSScreen.main)
     }
     
     func makeCoordinator() -> Coordinator {

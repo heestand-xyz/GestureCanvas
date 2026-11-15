@@ -36,6 +36,21 @@ stationary, held gesture active; phase-less wheels use an inactivity timeout.
 Momentum continues inside the bounds and yields to the return animation at an
 edge. New input cancels the old return and ignores its trailing momentum events.
 
+On macOS 27 and later, `nativeMacGesturesEnabled` defaults to `true`. Native click,
+press, primary-drag, and trackpad magnification recognizers replace their legacy
+paths. Set it to `false` to use the previous Mac interactions. Wheel/trackpad
+scroll phases, momentum, secondary-button panning, hover, keyboard input, and
+indirect light taps retain their event handling. Direct-touch recognizers are
+enabled when the canvas window's screen reports multi-touch support.
+
+Mac touch uses independent content drags and background panning, with the same
+250 ms pinch takeover described below. A direct pinch follows its moving center
+while scaling, and two-finger panning can transition into a pinch. Double-tap-drag
+zooms around its starting point. `isDirectTouchInteraction` identifies direct
+touch only during delegate callbacks, including hit tests and camera-driven drag
+updates, so apps can expand touch targets without changing pointer precision.
+The host app must declare `NSIsTouchNative` as `true` in its Mac Info.plist.
+
 On iOS, `GestureCanvasKeyboardDelegate.gestureCanvasKeyCommands(_:)` supplies the
 native canvas responder's keyboard shortcuts, including character keys and all
 Command, Control, Shift, and Option combinations. The canvas asks

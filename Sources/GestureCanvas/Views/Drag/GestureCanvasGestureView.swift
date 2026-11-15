@@ -31,7 +31,7 @@ public struct GestureCanvasGestureView: View {
                             canvas.backgroundDoubleTap(at: location)
                         }
                     },
-                including: canvas.routesInteractions ? .none : .all
+                including: usesNativeMacGestures || canvas.routesInteractions ? .none : .all
             )
             .gesture(
                 SpatialTapGesture(count: 1, coordinateSpace: GestureCanvasCoordinate.space)
@@ -41,7 +41,7 @@ public struct GestureCanvasGestureView: View {
                             canvas.backgroundTap(at: location)
                         }
                     },
-                including: canvas.routesInteractions ? .none : .all
+                including: usesNativeMacGestures || canvas.routesInteractions ? .none : .all
             )
             .gesture(
                 LongPressGesture()
@@ -68,7 +68,7 @@ public struct GestureCanvasGestureView: View {
                                     }
                             )
                     ),
-                including: canvas.routesInteractions ? .all : .none
+                including: !usesNativeMacGestures && canvas.routesInteractions ? .all : .none
             )
 #endif
             .highPriorityGesture(
@@ -81,7 +81,8 @@ public struct GestureCanvasGestureView: View {
                     }
                     .onEnded { value in
                         onDragEnded(value)
-                    }
+                    },
+                including: usesNativeMacGestures ? .none : .all
             )
             .onChange(of: canvas.isZooming) { _, isZooming in
                 if isObjectDragging, isZooming {
@@ -104,6 +105,14 @@ public struct GestureCanvasGestureView: View {
             }
     }
     
+    private var usesNativeMacGestures: Bool {
+#if os(macOS)
+        canvas.usesNativeMacGestures
+#else
+        false
+#endif
+    }
+
     /// Direct touches belong to the multi drag recognizer, one drag each.
     private var isSupersededByMultiDrag: Bool {
 #if os(macOS)

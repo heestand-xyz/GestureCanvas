@@ -147,6 +147,22 @@ public final class GestureCanvas: Sendable {
     var ownsDirectTouches: Bool = false
 
 #if os(macOS)
+    /// Enable native Mac gesture recognition on macOS 27 and later.
+    public var nativeMacGesturesEnabled: Bool = true
+
+    /// Set by the host while native recognition is installed.
+    var usesNativeMacGestures: Bool = false
+
+    /// True only while dispatching a direct-touch callback, including its hit tests.
+    @ObservationIgnored
+    public internal(set) var isDirectTouchInteraction: Bool = false
+
+    @ObservationIgnored
+    var directTouchDragIDs: Set<GestureCanvasDragID> = []
+
+    @ObservationIgnored
+    weak var macInteractionController: GestureCanvasMacInteractionController?
+
     /// Captured by the native mouse-down monitor without invalidating SwiftUI's active gestures.
     @ObservationIgnored
     var tapKeyboardFlags: Set<GestureCanvasKeyboardFlag> = []

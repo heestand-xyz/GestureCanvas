@@ -53,6 +53,8 @@ public class GestureCanvasTrackpadNSView: NSView, GestureCanvasBackgroundPressOb
     private var isBackgroundMouseDown = false
     private var contentMousePressID: GestureCanvasDragID?
     private var backgroundTouches: [NSTouch] = []
+    private var directBackgroundPressed: Bool = false
+    private var nativeInteractionController: GestureCanvasMacInteractionController?
 
     public init(canvas: GestureCanvas,
                 contentView: NSView?,
@@ -88,10 +90,7 @@ public class GestureCanvasTrackpadNSView: NSView, GestureCanvasBackgroundPressOb
             }
             return event
         }
-        magnifyMonitor = NSEvent.addLocalMonitorForEvents(matching: .magnify) { [weak self] in
-            self?.magnify(with: $0)
-            return $0
-        }
+        updateGestureSupport(on: NSScreen.main)
         
         NotificationCenter.default.addObserver(
             self,
@@ -99,6 +98,12 @@ public class GestureCanvasTrackpadNSView: NSView, GestureCanvasBackgroundPressOb
             name: NSWindow.didResignKeyNotification,
             object: nil
         )
+        NotificationCenter.default.addObserver(self, selector: #selector(windowScreenDidChange),
+                                               name: NSWindow.didChangeScreenNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(screenParametersDidChange),
+                                               name: NSApplication.didChangeScreenParametersNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(applicationDidResignActive),
+                                               name: NSApplication.didResignActiveNotification, object: nil)
         
         becomeFirstResponder()
     }
@@ -143,19 +148,69 @@ public class GestureCanvasTrackpadNSView: NSView, GestureCanvasBackgroundPressOb
         super.viewWillMove(toWindow: newWindow)
     }
 
+    public override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if let window { updateGestureSupport(on: window.screen) }
+    }
+
+    @objc private func windowScreenDidChange(_ notification: Notification) {
+        guard let changedWindow: NSWindow = notification.object as? NSWindow, changedWindow === window else { return }
+        updateGestureSupport(on: changedWindow.screen)
+    }
+
+    @objc private func screenParametersDidChange() {
+        updateGestureSupport(on: window?.screen ?? NSScreen.main)
+    }
+
+    func updateGestureSupport(on screen: NSScreen?) {
+        let supportsTouch: Bool = GestureCanvasMacInputSupport.supportsDirectTouch(on: screen)
+        let usesNativeGestures: Bool
+        if #available(anyAppleOS 27.0, *) {
+            usesNativeGestures = canvas.nativeMacGesturesEnabled
+        } else {
+            usesNativeGestures = false
+        }
+        if usesNativeGestures, nativeInteractionController == nil {
+            canvas.cancelInteraction()
+            cancelNativeNavigation()
+            if let magnifyMonitor {
+                NSEvent.removeMonitor(magnifyMonitor)
+                self.magnifyMonitor = nil
+            }
+            let controller = GestureCanvasMacInteractionController(canvas: canvas, host: self,
+                                                                   contentView: contentView ?? self)
+            nativeInteractionController = controller
+            canvas.macInteractionController = controller
+            if #available(anyAppleOS 27.0, *) { exclusiveGestureBehavior = .notExclusive }
+            canvas.usesNativeMacGestures = true
+        } else if !usesNativeGestures {
+            if let controller = nativeInteractionController {
+                canvas.cancelInteraction()
+                for recognizer in controller.recognizers { removeGestureRecognizer(recognizer) }
+                nativeInteractionController = nil
+                if canvas.macInteractionController === controller { canvas.macInteractionController = nil }
+                if #available(anyAppleOS 27.0, *), exclusiveGestureBehavior == .notExclusive {
+                    exclusiveGestureBehavior = .inherit
+                }
+            }
+            canvas.usesNativeMacGestures = false
+            if magnifyMonitor == nil {
+                magnifyMonitor = NSEvent.addLocalMonitorForEvents(matching: .magnify) { [weak self] event in
+                    self?.magnify(with: event)
+                    return event
+                }
+            }
+        }
+        nativeInteractionController?.updateDirectTouchSupport(supportsTouch)
+    }
+
     @objc private func applicationDidResignActive() {
-        cancelBackgroundPressTracking()
+        canvas.cancelInteraction()
     }
 
     func updateBackgroundPressTracking(_ enabled: Bool) {
         if enabled {
             guard backgroundPressMonitor == nil else { return }
-            NotificationCenter.default.addObserver(
-                self,
-                selector: #selector(applicationDidResignActive),
-                name: NSApplication.didResignActiveNotification,
-                object: nil
-            )
             backgroundPressMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseUp]) { [weak self] event in
                 self?.trackBackgroundMouse(with: event)
                 return event
@@ -165,7 +220,6 @@ public class GestureCanvasTrackpadNSView: NSView, GestureCanvasBackgroundPressOb
             NSEvent.removeMonitor(backgroundPressMonitor)
             self.backgroundPressMonitor = nil
             if canvas.backgroundPressObserver === self { canvas.backgroundPressObserver = nil }
-            NotificationCenter.default.removeObserver(self, name: NSApplication.didResignActiveNotification, object: nil)
             cancelBackgroundPressTracking()
         }
     }
@@ -199,13 +253,20 @@ public class GestureCanvasTrackpadNSView: NSView, GestureCanvasBackgroundPressOb
     }
 
     private func updateBackgroundPress() {
-        canvas.updateBackgroundPress(isBackgroundMouseDown/* || !backgroundTouches.isEmpty*/)
+        canvas.updateBackgroundPress(isBackgroundMouseDown || directBackgroundPressed)
+    }
+
+    func updateDirectBackgroundPress(_ pressed: Bool) {
+        directBackgroundPressed = pressed
+        updateBackgroundPress()
     }
 
     func cancelBackgroundPressTracking() {
         canvas.endContentPress(contentMousePressID)
         contentMousePressID = nil
         isBackgroundMouseDown = false
+        directBackgroundPressed = false
+        nativeInteractionController?.touchSession.cancelPresses()
         backgroundTouches.removeAll()
         canvas.updateBackgroundPress(false)
     }
@@ -220,7 +281,8 @@ public class GestureCanvasTrackpadNSView: NSView, GestureCanvasBackgroundPressOb
     }
 
     public override func cancelOperation(_ sender: Any?) {
-        if canvas.isInteractionDragging {
+        if canvas.isInteractionDragging || canvas.isPanning || canvas.isZooming || canvas.isSelecting
+            || nativeInteractionController?.touchSession.hasContacts == true {
             canvas.cancelInteraction()
         } else {
             super.cancelOperation(sender)
@@ -278,6 +340,10 @@ public class GestureCanvasTrackpadNSView: NSView, GestureCanvasBackgroundPressOb
     
     public override func scrollWheel(with event: NSEvent) {
         guard canvas.trackpadEnabled else { return }
+        if event.phase == .began || (event.phase == [] && event.momentumPhase == []) {
+            nativeInteractionController?.prepareForTrackpadNavigation()
+        }
+        guard nativeInteractionController?.zoom == nil else { return }
         guard !canvas.isMagnifying else { return }
         if event.phase == .began {
             ignoresMomentum = false
@@ -440,12 +506,30 @@ public class GestureCanvasTrackpadNSView: NSView, GestureCanvasBackgroundPressOb
     // MARK: - Magnify
     
     public override func magnify(with event: NSEvent) {
+        guard nativeInteractionController == nil else { return }
+        handleMagnification(phase: event.phase, amount: event.magnification, cumulative: false)
+    }
+
+    func handleTrackpadMagnification(_ recognizer: NSMagnificationGestureRecognizer) {
+        let phase: NSEvent.Phase
+        switch recognizer.state {
+        case .began: phase = .began
+        case .changed: phase = .changed
+        case .ended: phase = .ended
+        case .cancelled: phase = .cancelled
+        default: return
+        }
+        handleMagnification(phase: phase, amount: recognizer.magnification, cumulative: true)
+    }
+
+    private func handleMagnification(phase: NSEvent.Phase, amount: CGFloat, cumulative: Bool) {
         guard window?.isKeyWindow == true else { return }
         guard canvas.trackpadEnabled else { return }
         guard let mouseLocation = getMouseLocation(), bounds.contains(mouseLocation) else { return }
         let location = mouseLocation + canvas.zoomCoordinateOffset
-        switch event.phase {
+        switch phase {
         case .began:
+            nativeInteractionController?.prepareForTrackpadNavigation()
             if canvas.isScrolling {
                 cancelScroll(settle: false)
             }
@@ -460,7 +544,7 @@ public class GestureCanvasTrackpadNSView: NSView, GestureCanvasBackgroundPressOb
         case .changed:
             guard let startCoordinate else { return }
             guard var magnification else { return }
-            magnification += event.magnification
+            magnification = cumulative ? 1 + amount : magnification + amount
             var scale: CGFloat = startCoordinate.scale * magnification
             if let minimumScale = canvas.minimumScale {
                 scale = max(scale, minimumScale)
@@ -477,7 +561,7 @@ public class GestureCanvasTrackpadNSView: NSView, GestureCanvasBackgroundPressOb
             startCoordinate = nil
             magnification = nil
             canvas.isMagnifying = false
-            if event.phase == .ended {
+            if phase == .ended {
                 canvas.willEndZoom(at: location)
             } else {
                 canvas.cancelZoom()
@@ -498,6 +582,7 @@ public class GestureCanvasTrackpadNSView: NSView, GestureCanvasBackgroundPressOb
     
     public override func rightMouseDown(with event: NSEvent) {
         guard let location = getMouseLocation() else { return }
+        nativeInteractionController?.prepareForTrackpadNavigation()
         if canvas.isScrolling { cancelScroll(settle: false) }
         inputSequence &+= 1
         ignoresMomentum = true
@@ -531,6 +616,32 @@ public class GestureCanvasTrackpadNSView: NSView, GestureCanvasBackgroundPressOb
         guard hasSecondaryDragCursor else { return }
         hasSecondaryDragCursor = false
         NSCursor.arrow.set()
+    }
+
+    /// Direct navigation takes the camera from scrolling without accepting its trailing momentum.
+    func prepareForDirectNavigation() {
+        if canvas.isScrolling { cancelScroll(settle: false) }
+        if canvas.isMagnifying {
+            canvas.isMagnifying = false
+            startCoordinate = nil
+            magnification = nil
+            canvas.cancelZoom()
+        }
+        inputSequence &+= 1
+        ignoresMomentum = true
+    }
+
+    func cancelNativeNavigation() {
+        if canvas.isScrolling { cancelScroll(settle: false) }
+        if canvas.isMagnifying {
+            canvas.isMagnifying = false
+            startCoordinate = nil
+            magnification = nil
+            canvas.cancelZoom()
+        }
+        resetSecondaryDragCursor()
+        inputSequence &+= 1
+        ignoresMomentum = true
     }
     
     // MARK: - Touch
