@@ -43,7 +43,7 @@ public class GestureCanvasTrackpadNSView: NSView, GestureCanvasBackgroundPressOb
     
     private var startCoordinate: GestureCanvasCoordinate?
     private var targetCoordinateScale: CGFloat?
-    private var magnification: CGFloat?
+    private var trackpadPinch: (start: GestureCanvasCoordinate, factor: CGFloat, location: CGPoint)?
     private var hasSecondaryDragCursor = false
     private var toolTipPresenter: GestureCanvasToolTipPresenter?
 
@@ -136,6 +136,7 @@ public class GestureCanvasTrackpadNSView: NSView, GestureCanvasBackgroundPressOb
         if scrollMethod != nil {
             cancelScroll()
         }
+        cancelTrackpadPinch()
         canvas.cancelInteraction()
         canvas.keyboardFlags = []
     }
@@ -143,6 +144,7 @@ public class GestureCanvasTrackpadNSView: NSView, GestureCanvasBackgroundPressOb
     public override func viewWillMove(toWindow newWindow: NSWindow?) {
         if newWindow == nil {
             resetSecondaryDragCursor()
+            cancelTrackpadPinch()
             canvas.cancelInteraction()
         }
         super.viewWillMove(toWindow: newWindow)
@@ -516,50 +518,51 @@ public class GestureCanvasTrackpadNSView: NSView, GestureCanvasBackgroundPressOb
         case .began: phase = .began
         case .changed: phase = .changed
         case .ended: phase = .ended
-        case .cancelled: phase = .cancelled
+        case .cancelled, .failed: phase = .cancelled
         default: return
         }
         handleMagnification(phase: phase, amount: recognizer.magnification, cumulative: true)
     }
 
+    private var currentPinchLocation: CGPoint? {
+        guard window?.isKeyWindow == true, canvas.trackpadEnabled,
+              let mouseLocation = getMouseLocation(), bounds.contains(mouseLocation) else { return nil }
+        return mouseLocation + canvas.zoomCoordinateOffset
+    }
+
     private func handleMagnification(phase: NSEvent.Phase, amount: CGFloat, cumulative: Bool) {
-        guard window?.isKeyWindow == true else { return }
-        guard canvas.trackpadEnabled else { return }
-        guard let mouseLocation = getMouseLocation(), bounds.contains(mouseLocation) else { return }
-        let location = mouseLocation + canvas.zoomCoordinateOffset
         switch phase {
         case .began:
+            guard trackpadPinch == nil, let location = currentPinchLocation else { return }
             nativeInteractionController?.prepareForTrackpadNavigation()
             if canvas.isScrolling {
                 cancelScroll(settle: false)
             }
-            guard startCoordinate == nil else { return }
             inputSequence &+= 1
             ignoresMomentum = true
-            startCoordinate = canvas.gestureStartCoordinate
-            magnification = 1.0
+            trackpadPinch = (canvas.gestureStartCoordinate, 1.0, location)
             canvas.isMagnifying = true
             canvas.startZoom(at: location)
             canvas.gestureStart()
         case .changed:
-            guard let startCoordinate else { return }
-            guard var magnification else { return }
-            magnification = cumulative ? 1 + amount : magnification + amount
-            var scale: CGFloat = startCoordinate.scale * magnification
+            guard var pinch = trackpadPinch, let location = currentPinchLocation else { return }
+            pinch.factor = cumulative ? 1 + amount : pinch.factor + amount
+            pinch.location = location
+            trackpadPinch = pinch
+            var scale: CGFloat = pinch.start.scale * pinch.factor
             if let minimumScale = canvas.minimumScale {
                 scale = max(scale, minimumScale)
             }
             if let maximumScale = canvas.maximumScale {
                 scale = min(scale, maximumScale)
             }
-            let coordinate = startCoordinate.zoomed(to: scale, at: location)
+            let coordinate = pinch.start.zoomed(to: scale, at: location)
             canvas.gestureUpdate(to: coordinate, at: location)
             canvas.updateZoom(at: location)
-            self.magnification = magnification
         case .ended, .cancelled:
-            guard startCoordinate != nil else { return }
-            startCoordinate = nil
-            magnification = nil
+            guard let pinch = trackpadPinch else { return }
+            let location: CGPoint = currentPinchLocation ?? pinch.location
+            trackpadPinch = nil
             canvas.isMagnifying = false
             if phase == .ended {
                 canvas.willEndZoom(at: location)
@@ -618,27 +621,24 @@ public class GestureCanvasTrackpadNSView: NSView, GestureCanvasBackgroundPressOb
         NSCursor.arrow.set()
     }
 
+    private func cancelTrackpadPinch() {
+        guard trackpadPinch != nil else { return }
+        trackpadPinch = nil
+        canvas.isMagnifying = false
+        canvas.cancelZoom()
+    }
+
     /// Direct navigation takes the camera from scrolling without accepting its trailing momentum.
     func prepareForDirectNavigation() {
         if canvas.isScrolling { cancelScroll(settle: false) }
-        if canvas.isMagnifying {
-            canvas.isMagnifying = false
-            startCoordinate = nil
-            magnification = nil
-            canvas.cancelZoom()
-        }
+        cancelTrackpadPinch()
         inputSequence &+= 1
         ignoresMomentum = true
     }
 
     func cancelNativeNavigation() {
         if canvas.isScrolling { cancelScroll(settle: false) }
-        if canvas.isMagnifying {
-            canvas.isMagnifying = false
-            startCoordinate = nil
-            magnification = nil
-            canvas.cancelZoom()
-        }
+        cancelTrackpadPinch()
         resetSecondaryDragCursor()
         inputSequence &+= 1
         ignoresMomentum = true
