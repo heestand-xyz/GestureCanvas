@@ -2,6 +2,9 @@
 
 import AppKit
 
+/// A scroll view that keeps scrolling locally but lets its canvas handle trackpad pinches.
+public protocol GestureCanvasMagnificationPassthrough where Self: NSScrollView {}
+
 extension GestureCanvasMacInteractionController: NSGestureRecognizerDelegate {
     func gestureRecognizer(_ gestureRecognizer: NSGestureRecognizer,
                            shouldAttemptToRecognizeWith event: NSEvent) -> Bool {
@@ -14,8 +17,10 @@ extension GestureCanvasMacInteractionController: NSGestureRecognizerDelegate {
         guard gestureRecognizer === tap || gestureRecognizer === doubleTap
                 || gestureRecognizer === pointerPan || gestureRecognizer === pointerPress
                 || gestureRecognizer === trackpadPinch else { return false }
-        guard event.window === host?.window, acceptsInput(at: event.locationInWindow) else { return false }
-        if gestureRecognizer === trackpadPinch { return canvas.trackpadEnabled }
+        let isTrackpadPinch: Bool = gestureRecognizer === trackpadPinch
+        guard event.window === host?.window,
+              acceptsInput(at: event.locationInWindow, isTrackpadPinch: isTrackpadPinch) else { return false }
+        if isTrackpadPinch { return canvas.trackpadEnabled }
         return !canvas.isDragExcluded(at: location(inWindow: event.locationInWindow))
     }
 
@@ -72,7 +77,7 @@ extension GestureCanvasMacInteractionController: NSGestureRecognizerDelegate {
     }
 
     /// Native controls and explicit SwiftUI exclusion regions keep their own interaction.
-    private func acceptsInput(at windowPoint: CGPoint) -> Bool {
+    private func acceptsInput(at windowPoint: CGPoint, isTrackpadPinch: Bool = false) -> Bool {
         guard let window: NSWindow = host?.window, let root: NSView = window.contentView else { return false }
         let point: CGPoint = contentView.convert(windowPoint, from: nil)
         guard contentView.bounds.contains(point) else { return false }
@@ -81,7 +86,11 @@ extension GestureCanvasMacInteractionController: NSGestureRecognizerDelegate {
               hit === contentView || hit.isDescendant(of: contentView) || hit === host else { return false }
         var ancestor: NSView? = hit
         while let view: NSView = ancestor, view !== contentView, view !== host {
-            if view is NSControl || view is NSTextView || view is NSScrollView { return false }
+            if view is NSControl || view is NSTextView { return false }
+            if let scrollView = view as? NSScrollView {
+                guard isTrackpadPinch, scrollView is GestureCanvasMagnificationPassthrough,
+                      !scrollView.allowsMagnification else { return false }
+            }
             ancestor = view.superview
         }
         return true
