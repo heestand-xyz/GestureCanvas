@@ -31,6 +31,7 @@ final class GestureCanvasInteractionUIView: UIView, GestureCanvasInteractionHost
                 canvas.keyboardResponder = nil
             }
 #endif
+            endZoomForRemoval()
             canvas.cancelInteraction()
         }
     }
@@ -65,6 +66,9 @@ final class GestureCanvasInteractionUIView: UIView, GestureCanvasInteractionHost
 
     private var scrollController: GestureCanvasScrollController?
     private var zoomSequence: UInt = 0
+    /// Set from releasing a zoom until its return animation ends, so removing this view can end the zoom.
+    private var settlingZoomLocation: CGPoint?
+    private var zoomSettlementTask: Task<Void, Never>?
 
     let canvas: GestureCanvas
     
@@ -382,19 +386,11 @@ final class GestureCanvasInteractionUIView: UIView, GestureCanvasInteractionHost
             startZoom = nil
             let lastLocation: CGPoint = lastPinchZoomLocation ?? location
             lastPinchZoomLocation = nil
-            if recognizer.state == .ended {
-                canvas.willEndZoom(at: lastLocation)
-            } else {
-                canvas.cancelZoom()
-            }
-            let sequence = zoomSequence
-            let gestureSequence = canvas.gestureSequence
-            Task(name: "GestureCanvasInteractionUIView: Settle Pinch Zoom") { [weak self, canvas] in
-                let completed = await canvas.gestureEnded(at: lastLocation, sequence: gestureSequence)
-                guard let self, zoomSequence == sequence else { return }
-                canvas.didEndZoom(at: lastLocation)
-                scrollController?.resumeAfterZoom(clamp: completed)
-            }
+            finishZoom(
+                at: lastLocation,
+                cancelled: recognizer.state != .ended,
+                name: "GestureCanvasInteractionUIView: Settle Pinch Zoom"
+            )
         @unknown default:
             break
         }
@@ -453,22 +449,60 @@ final class GestureCanvasInteractionUIView: UIView, GestureCanvasInteractionHost
         case .ended, .cancelled, .failed:
             guard let startZoom: Zoom else { return }
             self.startZoom = nil
-            if recognizer.state == .ended {
-                canvas.willEndZoom(at: startZoom.location)
-            } else {
-                canvas.cancelZoom()
-            }
-            let sequence = zoomSequence
-            let gestureSequence = canvas.gestureSequence
-            Task(name: "GestureCanvasInteractionUIView: Settle Double Tap Zoom") { [weak self, canvas] in
-                let completed = await canvas.gestureEnded(at: startZoom.location, sequence: gestureSequence)
-                guard let self, zoomSequence == sequence else { return }
-                canvas.didEndZoom(at: startZoom.location)
-                scrollController?.resumeAfterZoom(clamp: completed)
-            }
+            finishZoom(
+                at: startZoom.location,
+                cancelled: recognizer.state != .ended,
+                name: "GestureCanvasInteractionUIView: Settle Double Tap Zoom"
+            )
         @unknown default:
             break
         }
+    }
+
+    /// Releasing may present a preview and synchronously remove this view.
+    /// The settling location is set before calling the delegate, so that removal can end the zoom.
+    private func finishZoom(at location: CGPoint, cancelled: Bool, name: String) {
+        let sequence: UInt = zoomSequence
+        settlingZoomLocation = location
+        if cancelled {
+            canvas.cancelZoom()
+        } else {
+            canvas.willEndZoom(at: location)
+        }
+        guard zoomSequence == sequence else { return }
+        let gestureSequence: UInt = canvas.gestureSequence
+        zoomSettlementTask = Task(name: name) { [weak self, canvas] in
+            let completed: Bool = await canvas.gestureEnded(at: location, sequence: gestureSequence)
+            guard let self, zoomSequence == sequence else { return }
+            settlingZoomLocation = nil
+            zoomSettlementTask = nil
+            canvas.didEndZoom(at: location)
+            scrollController?.resumeAfterZoom(clamp: completed)
+        }
+    }
+
+    /// Removing this view, for example to present a preview, ends any zoom it owns.
+    /// Otherwise the canvas stays zooming and rejects drags until the next zoom.
+    /// The return animation is finished now, so the camera keeps no elastic overshoot.
+    private func endZoomForRemoval() {
+        guard let zoomLocation: CGPoint = lastPinchZoomLocation ?? startZoom?.location ?? settlingZoomLocation else { return }
+        zoomSequence &+= 1
+        startZoom = nil
+        lastPinchZoomLocation = nil
+        settlingZoomLocation = nil
+        zoomSettlementTask?.cancel()
+        zoomSettlementTask = nil
+        if canvas.isZooming {
+            canvas.cancelZoom()
+        }
+        let zoomLimited: GestureCanvasCoordinate = canvas.hardLimitZoom(
+            coordinate: canvas.coordinate.unlimited,
+            at: zoomLocation
+        )
+        canvas.boundsController?.refreshBounds()
+        let target: GestureCanvasCoordinate = canvas.boundsController?.limit(zoomLimited, withTension: false) ?? zoomLimited
+        canvas.move(to: target)
+        scrollController?.resumeAfterZoom(clamp: true)
     }
 
     private func prepareForZoom() {
