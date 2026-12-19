@@ -387,6 +387,11 @@ final class GestureCanvasMacInteractionController: NSObject {
         self.zoom = nil
         lastZoomLocation = nil
         isDoubleTapZoom = false
+        finishZoom(at: point, cancelled: cancelled, settle: settle)
+    }
+
+    /// Touch, trackpad and wheel zoom share the same canvas and preview lifecycle.
+    func finishZoom(at point: CGPoint, cancelled: Bool, settle: Bool) {
         zoomSequence &+= 1
         let sequence: UInt = zoomSequence
         // Releasing may present a preview and synchronously remove this host.
@@ -397,7 +402,7 @@ final class GestureCanvasMacInteractionController: NSObject {
         let gestureSequence: UInt = canvas.gestureSequence
         // Finish the canvas lifecycle even if preview replaces the recognizer host.
         // The completed task releases the controller after clearing this property.
-        settlementTask = Task(name: "GestureCanvasMacInteractionController: Settle Touch Zoom") { [self, canvas] in
+        settlementTask = Task(name: "GestureCanvasMacInteractionController: Settle Zoom") { [self, canvas] in
             let completed: Bool = await canvas.gestureEnded(at: point, sequence: gestureSequence)
             guard zoomSequence == sequence else { return }
             settlingZoomLocation = nil

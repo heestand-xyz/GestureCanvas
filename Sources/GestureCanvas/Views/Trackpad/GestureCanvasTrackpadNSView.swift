@@ -483,25 +483,11 @@ public class GestureCanvasTrackpadNSView: NSView, GestureCanvasBackgroundPressOb
         panCoordinate = nil
         canvas.isScrolling = false
         if endedScrollMethod == .zoom {
-            if cancelled {
-                canvas.cancelZoom()
-            } else {
-                canvas.willEndZoom(at: location)
-            }
+            finishTrackpadZoom(at: location, cancelled: cancelled, settle: settle)
+        } else if settle {
+            canvas.endPan(at: location)
         } else {
-            if settle {
-                canvas.endPan(at: location)
-            } else {
-                canvas.cancelPan()
-            }
-        }
-        guard settle, endedScrollMethod == .zoom else { return }
-        let sequence = inputSequence
-        let gestureSequence = canvas.gestureSequence
-        Task(name: "GestureCanvasTrackpadNSView: Settle Scroll Zoom") { [weak self, canvas] in
-            await canvas.gestureEnded(at: location, sequence: gestureSequence)
-            guard self?.inputSequence == sequence else { return }
-            canvas.didEndZoom(at: location)
+            canvas.cancelPan()
         }
     }
     
@@ -564,20 +550,25 @@ public class GestureCanvasTrackpadNSView: NSView, GestureCanvasBackgroundPressOb
             let location: CGPoint = currentPinchLocation ?? pinch.location
             trackpadPinch = nil
             canvas.isMagnifying = false
-            if phase == .ended {
-                canvas.willEndZoom(at: location)
-            } else {
-                canvas.cancelZoom()
-            }
-            let sequence = inputSequence
-            let gestureSequence = canvas.gestureSequence
-            Task(name: "GestureCanvasTrackpadNSView: Settle Magnification") { [weak self, canvas] in
-                await canvas.gestureEnded(at: location, sequence: gestureSequence)
-                guard self?.inputSequence == sequence else { return }
-                canvas.didEndZoom(at: location)
-            }
+            finishTrackpadZoom(at: location, cancelled: phase == .cancelled)
         default:
             break
+        }
+    }
+
+    func finishTrackpadZoom(at location: CGPoint, cancelled: Bool, settle: Bool = true) {
+        if let nativeInteractionController {
+            nativeInteractionController.finishZoom(at: location, cancelled: cancelled, settle: settle)
+            return
+        }
+        let sequence: UInt = inputSequence
+        if cancelled { canvas.cancelZoom() } else { canvas.willEndZoom(at: location) }
+        guard settle, inputSequence == sequence else { return }
+        let gestureSequence: UInt = canvas.gestureSequence
+        Task(name: "GestureCanvasTrackpadNSView: Settle Zoom") { [self, canvas] in
+            await canvas.gestureEnded(at: location, sequence: gestureSequence)
+            guard inputSequence == sequence else { return }
+            canvas.didEndZoom(at: location)
         }
     }
     
