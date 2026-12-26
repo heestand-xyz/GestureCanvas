@@ -64,6 +64,7 @@ final class GestureCanvasMacTouchSession {
         guard var contact: Contact = contacts[id] else { return }
         let sequence: UInt = cancellationSequence
         contact.location = location
+        canvas.moveContentPress(contact.pressID, to: location)
         canvas.withDirectTouchInteraction {
             switch contact.mode {
             case .pending:
@@ -116,7 +117,7 @@ final class GestureCanvasMacTouchSession {
     func ended(id: GestureCanvasMacTouchID, at location: CGPoint, cancelled: Bool) {
         guard let contact: Contact = contacts.removeValue(forKey: id) else { return }
         canvas.withDirectTouchInteraction {
-            canvas.endContentPress(contact.pressID)
+            canvas.endContentPress(contact.pressID, cancelled: cancelled)
             switch contact.mode {
             case .interaction:
                 if cancelled {

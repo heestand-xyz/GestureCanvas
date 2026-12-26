@@ -38,14 +38,19 @@ final class GestureCanvasBackgroundPressGestureRecognizer: UIGestureRecognizer, 
         canvas.updateBackgroundPress(!backgroundTouches.isEmpty)
     }
 
-    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {}
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
+        for touch in touches {
+            canvas.moveContentPress(contentTouches[ObjectIdentifier(touch)],
+                                    to: touch.location(in: contentView) + canvas.zoomCoordinateOffset)
+        }
+    }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
-        finish(touches)
+        finish(touches, cancelled: false)
     }
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
-        finish(touches)
+        finish(touches, cancelled: true)
     }
 
     override func reset() {
@@ -61,10 +66,10 @@ final class GestureCanvasBackgroundPressGestureRecognizer: UIGestureRecognizer, 
         canvas.updateBackgroundPress(false)
     }
 
-    private func finish(_ touches: Set<UITouch>) {
+    private func finish(_ touches: Set<UITouch>, cancelled: Bool) {
         for touch in touches {
             let id = ObjectIdentifier(touch)
-            canvas.endContentPress(contentTouches.removeValue(forKey: id))
+            canvas.endContentPress(contentTouches.removeValue(forKey: id), cancelled: cancelled)
             backgroundTouches.remove(id)
             activeTouches.remove(id)
         }

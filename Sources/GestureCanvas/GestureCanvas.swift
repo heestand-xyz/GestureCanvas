@@ -109,12 +109,18 @@ public final class GestureCanvas: Sendable {
               interactionHasContent(at: location), allowInteraction(at: location) else { return nil }
         let id = GestureCanvasDragID()
         contentPressLocations[id] = coordinate.limited.position(at: location)
+        interactionDelegate?.gestureCanvas(self, contentPress: id, phase: .began(location))
         return id
     }
 
-    func endContentPress(_ id: GestureCanvasDragID?) {
-        guard let id else { return }
-        contentPressLocations.removeValue(forKey: id)
+    func moveContentPress(_ id: GestureCanvasDragID?, to location: CGPoint) {
+        guard let id, contentPressLocations[id] != nil else { return }
+        interactionDelegate?.gestureCanvas(self, contentPress: id, phase: .moved(location))
+    }
+
+    func endContentPress(_ id: GestureCanvasDragID?, cancelled: Bool = true) {
+        guard let id, contentPressLocations.removeValue(forKey: id) != nil else { return }
+        interactionDelegate?.gestureCanvas(self, contentPress: id, phase: cancelled ? .cancelled : .ended)
     }
 
     func updateBackgroundPress(_ isPressed: Bool) {

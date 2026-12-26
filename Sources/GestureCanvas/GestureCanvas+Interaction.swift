@@ -110,7 +110,7 @@ extension GestureCanvas {
             directTouchDragIDs.removeAll()
         }
 #endif
-        contentPressLocations.removeAll()
+        for id in Array(contentPressLocations.keys) { endContentPress(id) }
         if !preservingBackgroundPresses {
             backgroundPressObserver?.cancelBackgroundPressTracking()
             updateBackgroundPress(false)

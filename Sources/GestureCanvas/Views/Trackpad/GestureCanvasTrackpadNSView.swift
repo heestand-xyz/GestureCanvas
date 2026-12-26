@@ -213,7 +213,7 @@ public class GestureCanvasTrackpadNSView: NSView, GestureCanvasBackgroundPressOb
     func updateBackgroundPressTracking(_ enabled: Bool) {
         if enabled {
             guard backgroundPressMonitor == nil else { return }
-            backgroundPressMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseUp]) { [weak self] event in
+            backgroundPressMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp]) { [weak self] event in
                 self?.trackBackgroundMouse(with: event)
                 return event
             }
@@ -231,8 +231,15 @@ public class GestureCanvasTrackpadNSView: NSView, GestureCanvasBackgroundPressOb
             guard let location = backgroundPressLocation(with: event) else { return }
             contentMousePressID = canvas.beginContentPress(at: location)
             isBackgroundMouseDown = canvas.allowsBackgroundPress(at: location)
+        } else if event.type == .leftMouseDragged {
+            guard let contentMousePressID, event.window === window else { return }
+            let target = contentView ?? self
+            let point: CGPoint = target.convert(event.locationInWindow, from: nil)
+            let location = CGPoint(x: point.x, y: target.isFlipped ? point.y : target.bounds.height - point.y)
+            canvas.moveContentPress(contentMousePressID, to: location + canvas.zoomCoordinateOffset)
+            return
         } else {
-            canvas.endContentPress(contentMousePressID)
+            canvas.endContentPress(contentMousePressID, cancelled: false)
             contentMousePressID = nil
             isBackgroundMouseDown = false
         }
